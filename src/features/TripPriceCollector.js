@@ -6,7 +6,7 @@ const TripPriceCollectorFeature = {
     lastURL: null,
     collectTimer: null,
 
-    GOOGLE_SCRIPT_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbzAXE76U7bljevf-lHH8v8a4gwRdmSf7JlokKF-0T1bSfyWCTRHEZhEPNrsZfI8IMWL/exec",
+    GOOGLE_SCRIPT_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbzQFE8HatzSTayh04fwoOuW27Kg_mSXac3DOirTZD11xOhMTtRQu2rs_cvDWQK2CXoN/exec",
 
     lastScrapedFingerprint: '',
     isSending: false,

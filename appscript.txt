@@ -1,12 +1,176 @@
 // ============================================================================
+// CẤU HÌNH TÁCH SHEET TỰ ĐỘNG (AUTO ARCHIVE)
+// ============================================================================
+var MAIN_SHEET_NAME = 'Sheet1';
+var MAX_DATA_ROWS_PER_SHEET = 50000; // Đủ 50.000 dòng dữ liệu (không tính dòng 1 tiêu đề) -> tách sang sheet mới
+var ARCHIVE_SHEET_PREFIX = 'Archive_';
+var COPY_CHUNK_SIZE = 10000;         // Copy server-side theo từng cụm 10.000 dòng để nhanh và không tốn RAM
+
+// ============================================================================
 // HÀM KIỂM TRA PHIÊN BẢN: Mở link Webhook trên trình duyệt sẽ thấy thông báo này
 // ============================================================================
 function doGet(e) {
   return ContentService.createTextOutput(JSON.stringify({
     status: "ok",
-    version: "v9-ultra-fast-batch-sync",
-    message: "Google Apps Script v9: Tối ưu Batch Update cực nhanh (chỉ 1 lần ghi setValues), bảo toàn SĐT số 0 dạng text thuần, tự động nhận diện/tạo cột Địa Chỉ."
+    version: "v10-auto-archive-50k",
+    maxDataRows: MAX_DATA_ROWS_PER_SHEET,
+    message: "Google Apps Script v10: Tự động tách sheet mỗi 50.000 dòng, khóa đồng bộ LockService, tối ưu Batch Update, bảo toàn SĐT số 0 dạng text thuần."
   })).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ============================================================================
+// LẤY SHEET CHÍNH (Ưu tiên đúng tên Sheet1, dự phòng tab đầu tiên)
+// ============================================================================
+function getMainSheet(ss) {
+  return ss.getSheetByName(MAIN_SHEET_NAME) || ss.getSheets()[0];
+}
+
+// ============================================================================
+// TẠO TÊN SHEET LƯU TRỮ DUY NHẤT (VD: Archive_2026-12-20_01)
+// ============================================================================
+function generateArchiveSheetName(ss) {
+  var dateStr = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+  var index = 1;
+  while (true) {
+    var suffix = index < 10 ? ('0' + index) : String(index);
+    var name = ARCHIVE_SHEET_PREFIX + dateStr + '_' + suffix;
+    if (!ss.getSheetByName(name)) {
+      return name;
+    }
+    index++;
+  }
+}
+
+// ============================================================================
+// TÁCH 50.000 DÒNG CŨ NHẤT TỪ SHEET CHÍNH SANG 1 SHEET LƯU TRỮ MỚI
+// - Copy trực tiếp trên server Google (Range.copyTo) theo cụm 10.000 dòng -> giữ 100% định dạng SĐT '@'
+// - Cắt gọn số dòng/cột trống của sheet lưu trữ để tiết kiệm giới hạn 10 triệu ô của Google Sheets
+// - Chỉ xóa dữ liệu trên Sheet1 SAU KHI xác nhận sheet lưu trữ đã nhận đủ dữ liệu
+// ============================================================================
+function archiveOldestChunk(ss, mainSheet) {
+  var lastRow = mainSheet.getLastRow();
+  var dataRows = lastRow - 1; // Không tính dòng 1 tiêu đề
+  if (dataRows < MAX_DATA_ROWS_PER_SHEET) {
+    return null;
+  }
+
+  var numCols = Math.max(mainSheet.getLastColumn(), 1);
+  var rowsToArchive = MAX_DATA_ROWS_PER_SHEET;
+  var targetTotalRows = rowsToArchive + 1; // 1 dòng tiêu đề + 50.000 dòng dữ liệu
+  var archiveName = generateArchiveSheetName(ss);
+
+  // Tạo sheet lưu trữ mới ở cuối danh sách tab (giữ nguyên Sheet1 ở vị trí đầu)
+  var archiveSheet = ss.insertSheet(archiveName, ss.getSheets().length);
+
+  try {
+    // Chuẩn hóa kích thước lưới đúng bằng số dòng & số cột cần lưu (tránh lãng phí ô trống)
+    var curMaxCols = archiveSheet.getMaxColumns();
+    if (curMaxCols < numCols) {
+      archiveSheet.insertColumnsAfter(curMaxCols, numCols - curMaxCols);
+    } else if (curMaxCols > numCols) {
+      archiveSheet.deleteColumns(numCols + 1, curMaxCols - numCols);
+    }
+
+    var curMaxRows = archiveSheet.getMaxRows();
+    if (curMaxRows < targetTotalRows) {
+      archiveSheet.insertRowsAfter(curMaxRows, targetTotalRows - curMaxRows);
+    } else if (curMaxRows > targetTotalRows) {
+      archiveSheet.deleteRows(targetTotalRows + 1, curMaxRows - targetTotalRows);
+    }
+
+    // 1. Copy dòng tiêu đề (dòng 1)
+    mainSheet.getRange(1, 1, 1, numCols)
+      .copyTo(archiveSheet.getRange(1, 1, 1, numCols), SpreadsheetApp.CopyPasteType.PASTE_NORMAL, false);
+
+    var frozenRows = mainSheet.getFrozenRows();
+    if (frozenRows > 0 && frozenRows < targetTotalRows) {
+      archiveSheet.setFrozenRows(frozenRows);
+    }
+
+    // 2. Copy 50.000 dòng dữ liệu cũ nhất (dòng 2 -> 50.001) theo từng cụm 10.000 dòng
+    for (var offset = 0; offset < rowsToArchive; offset += COPY_CHUNK_SIZE) {
+      var chunkSize = Math.min(COPY_CHUNK_SIZE, rowsToArchive - offset);
+      var startRow = 2 + offset;
+      mainSheet.getRange(startRow, 1, chunkSize, numCols)
+        .copyTo(archiveSheet.getRange(startRow, 1, chunkSize, numCols), SpreadsheetApp.CopyPasteType.PASTE_NORMAL, false);
+    }
+
+    SpreadsheetApp.flush();
+
+    // 3. Xác nhận sheet lưu trữ đã có dữ liệu trước khi xóa khỏi Sheet1
+    if (archiveSheet.getLastRow() < 2) {
+      throw new Error('Xác minh thất bại: Sheet lưu trữ "' + archiveName + '" không có dữ liệu sau khi copy.');
+    }
+  } catch (copyErr) {
+    // Hủy sheet lưu trữ lỗi, tuyệt đối không xóa dữ liệu gốc trên Sheet1
+    try { ss.deleteSheet(archiveSheet); } catch (_) {}
+    throw copyErr;
+  }
+
+  // 4. Xóa 50.000 dòng đã lưu trữ khỏi Sheet1 (an toàn khi dòng 1 bị đóng băng)
+  var mainMaxRows = mainSheet.getMaxRows();
+  var mainFrozenRows = mainSheet.getFrozenRows();
+  if (mainMaxRows - mainFrozenRows <= rowsToArchive) {
+    mainSheet.insertRowAfter(mainMaxRows);
+  }
+  mainSheet.deleteRows(2, rowsToArchive);
+
+  // Nếu Sheet1 đã reset về 0 dòng dữ liệu và còn dư nhiều dòng trắng, thu gọn lại cho nhẹ
+  if (mainSheet.getLastRow() <= 1 && mainSheet.getMaxRows() > 1001) {
+    mainSheet.deleteRows(1002, mainSheet.getMaxRows() - 1001);
+  }
+
+  SpreadsheetApp.flush();
+
+  return {
+    sheetName: archiveName,
+    archivedRows: rowsToArchive,
+    remainingRows: Math.max(0, mainSheet.getLastRow() - 1)
+  };
+}
+
+// ============================================================================
+// KIỂM TRA VÀ TÁCH SHEET NẾU ĐẠT NGƯỠNG 50.000 DÒNG
+// maxBatches: số cụm tối đa mỗi lần chạy (doPost dùng 1 để không bị timeout)
+// ============================================================================
+function archiveMainSheetIfNeeded(ss, mainSheet, maxBatches) {
+  var archived = [];
+  var limit = maxBatches || 1;
+  while (archived.length < limit && (mainSheet.getLastRow() - 1) >= MAX_DATA_ROWS_PER_SHEET) {
+    var info = archiveOldestChunk(ss, mainSheet);
+    if (!info) break;
+    archived.push(info);
+  }
+  return archived;
+}
+
+// ============================================================================
+// TIỆN ÍCH CHẠY TAY 1 LẦN TRÊN APPS SCRIPT EDITOR ĐỂ TÁCH 130.000 DÒNG HIỆN CÓ
+// Ví dụ: 130.000 dòng -> tách 2 sheet cũ nhất (50k + 50k), giữ 30.000 dòng mới nhất ở Sheet1
+// ============================================================================
+function splitExistingSheet1() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var mainSheet = getMainSheet(ss);
+    var initialRows = Math.max(0, mainSheet.getLastRow() - 1);
+    Logger.log('=== BẮT ĐẦU TÁCH SHEET "' + mainSheet.getName() + '" ===');
+    Logger.log('Số dòng dữ liệu hiện tại: ' + initialRows);
+
+    if (initialRows < MAX_DATA_ROWS_PER_SHEET) {
+      Logger.log('Chưa đủ ngưỡng ' + MAX_DATA_ROWS_PER_SHEET + ' dòng, không cần tách.');
+      return;
+    }
+
+    var archived = archiveMainSheetIfNeeded(ss, mainSheet, 20);
+    archived.forEach(function(item) {
+      Logger.log('✅ Đã tách ' + item.archivedRows + ' dòng sang "' + item.sheetName + '" (Sheet1 còn lại: ' + item.remainingRows + ' dòng)');
+    });
+    Logger.log('=== HOÀN TẤT! Tổng đã tách ' + archived.length + ' sheet. Sheet1 hiện còn ' + Math.max(0, mainSheet.getLastRow() - 1) + ' dòng dữ liệu. ===');
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ============================================================================
@@ -45,24 +209,39 @@ function formatPhoneNumber(phone) {
 // HÀM TIẾP NHẬN DỮ LIỆU TỪ EXTENSION (POST)
 // ============================================================================
 function doPost(e) {
+  var lock = LockService.getScriptLock();
   try {
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+    lock.waitLock(30000);
+
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = getMainSheet(ss);
     var data = JSON.parse(e.postData.contents);
     var items = Array.isArray(data) ? data : [data];
     
-    // --- 1. LỆNH CẬP NHẬT GIÁ (UPDATE_PRICE) ---
-    var priceItems = items.filter(function(item) { return item.action === 'UPDATE_PRICE'; });
+    // --- 1. LỆNH CẬP NHẬT GIÁ (UPDATE_PRICE) - Chỉ tìm & cập nhật trên Sheet1 ---
+    var priceItems = items.filter(function(item) { return item && item.action === 'UPDATE_PRICE'; });
     if (priceItems.length > 0) {
       return handleUpdatePrice(sheet, priceItems);
     }
 
-    // --- 2. LỆNH CẬP NHẬT TÊN & SĐT (UPDATE_RECEIVER_INFO) ---
+    // --- 2. LỆNH CẬP NHẬT TÊN & SĐT (UPDATE_RECEIVER_INFO) - Chỉ tìm & cập nhật trên Sheet1 ---
     var receiverItems = items.filter(function(item) { 
-      return item.action === 'UPDATE_RECEIVER_INFO' || item.receiverPhone !== undefined; 
+      return item && (item.action === 'UPDATE_RECEIVER_INFO' || item.receiverPhone !== undefined); 
     });
     if (receiverItems.length > 0) {
-      // Tìm đúng dòng cũ để điền (TUYỆT ĐỐI KHÔNG TẠO DÒNG MỚI)
+      // Tìm đúng dòng cũ trên Sheet1 để điền (TUYỆT ĐỐI KHÔNG TẠO DÒNG MỚI)
       return handleUpdateReceiverInfo(sheet, receiverItems);
+    }
+
+    // Chặn các item có action lạ rơi nhầm xuống nhánh thêm dòng mới
+    var addItems = items.filter(function(item) {
+      return item && (!item.action || item.action === 'ADD_ORDER');
+    });
+    if (addItems.length === 0) {
+      return ContentService.createTextOutput(JSON.stringify({
+        status: "error",
+        message: "Action không được hỗ trợ hoặc payload trống"
+      })).setMimeType(ContentService.MimeType.JSON);
     }
     
     // --- 3. LỆNH GÁN ĐƠN MỚI TỪ HỆ THỐNG GHN (Chỉ chạy khi thêm đơn mới) ---
@@ -75,7 +254,7 @@ function doPost(e) {
     }
     
     // Tối ưu ghi theo Batch (setValues 1 lần) thay vì appendRow từng dòng trong vòng lặp
-    var newRows = items.map(function(item) {
+    var newRows = addItems.map(function(item) {
       var rawPhone = item.contactPhone || item.receiverPhone || "";
       var phone = formatPhoneNumber(rawPhone);
       
@@ -96,10 +275,13 @@ function doPost(e) {
 
     if (newRows.length > 0) {
       var startRow = sheet.getLastRow() + 1;
+      var neededLastRow = startRow + newRows.length - 1;
+      if (sheet.getMaxRows() < neededLastRow) {
+        sheet.insertRowsAfter(sheet.getMaxRows(), neededLastRow - sheet.getMaxRows());
+      }
       
       // ĐẶT FORMAT PLAIN TEXT (@) CHO CỘT SĐT **TRƯỚC** KHI GHI DỮ LIỆU
       // Nếu ghi trước rồi mới format → số 0 đầu đã bị mất rồi, format sau vô ích
-      // Bước 1: Đảm bảo dòng mới tồn tại (chèn đủ dòng trống nếu cần)
       var phoneColRange = sheet.getRange(startRow, 6, newRows.length, 1);
       phoneColRange.clearContent();       // Xóa trắng, phá kiểu dữ liệu cũ nếu có
       phoneColRange.setNumberFormat('@'); // Format Text thuần
@@ -107,14 +289,24 @@ function doPost(e) {
       
       // Giờ mới ghi dữ liệu - cột 6 đã là Text nên "0933..." sẽ được giữ nguyên
       sheet.getRange(startRow, 1, newRows.length, newRows[0].length).setValues(newRows);
+      SpreadsheetApp.flush();
     }
+
+    // Tự động tách 50.000 dòng cũ nhất sang sheet mới nếu Sheet1 đạt ngưỡng (tối đa 1 cụm/request để tránh timeout)
+    var archivedInfo = archiveMainSheetIfNeeded(ss, sheet, 1);
     
-    return ContentService.createTextOutput(JSON.stringify({ status: "success", count: newRows.length }))
-      .setMimeType(ContentService.MimeType.JSON);
+    return ContentService.createTextOutput(JSON.stringify({
+      status: "success",
+      count: newRows.length,
+      archived: archivedInfo,
+      remainingRows: Math.max(0, sheet.getLastRow() - 1)
+    })).setMimeType(ContentService.MimeType.JSON);
       
   } catch (error) {
     return ContentService.createTextOutput(JSON.stringify({ status: "error", message: error.toString() }))
       .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
   }
 }
 
@@ -142,9 +334,9 @@ function handleUpdateReceiverInfo(sheet, receiverItems) {
 
   for (var c = 0; c < headers.length; c++) {
     var h = String(headers[c] || '').toLowerCase().trim();
-    if (h.includes('mã đơn') || h.includes('ordercode')) {
+    if (h.includes('mã đơn') || h.includes('mã vận đơn') || h.includes('ordercode')) {
       colOrder = c + 1;
-    } else if (h.includes('tên') || h.includes('người nhận') || h.includes('contactname')) {
+    } else if (h.includes('người nhận') || h.includes('contactname') || (colName === -1 && h.includes('tên'))) {
       colName = c + 1;
     } else if (h.includes('điện thoại') || h.includes('sđt') || h.includes('phone')) {
       colPhone = c + 1;
@@ -401,7 +593,7 @@ function handleUpdatePrice(sheet, priceItems) {
 // (CHẠY TRỰC TIẾP TRÊN APPS SCRIPT EDITOR ĐỂ SỬA DỮ LIỆU CŨ)
 // ============================================================================
 function fixAllPhoneNumbersInSheet() {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var sheet = getMainSheet(SpreadsheetApp.getActiveSpreadsheet());
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) {
     Logger.log("Sheet chưa có dữ liệu (chỉ có header hoặc trống)");

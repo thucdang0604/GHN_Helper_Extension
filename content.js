@@ -21,7 +21,7 @@ injectMainScript();
 
 // 2. Tính năng ẩn: Tự động gom Batch và lưu thông tin Add-Item vào Google Sheet (Luôn chạy dưới nền)
 (function initAutoSaveGoogleSheet() {
-    const GOOGLE_SCRIPT_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbzAXE76U7bljevf-lHH8v8a4gwRdmSf7JlokKF-0T1bSfyWCTRHEZhEPNrsZfI8IMWL/exec";
+    const GOOGLE_SCRIPT_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbzQFE8HatzSTayh04fwoOuW27Kg_mSXac3DOirTZD11xOhMTtRQu2rs_cvDWQK2CXoN/exec";
 
     let dataQueue = [];
     let batchTimer = null;

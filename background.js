@@ -122,7 +122,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     }
 
     if (request.command === 'FETCH_RECEIVER_INFO') {
-        const { orderCode, authHeader, warehouseId } = request;
+        const { orderCode, authHeader, warehouseId, requestBody, signatureHeaders } = request;
         const headers = {
             'Content-Type': 'application/json',
             'Accept': 'application/json, text/plain, */*'
@@ -131,13 +131,16 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
             headers['Authorization'] = authHeader.startsWith('Bearer ') ? authHeader : `Bearer ${authHeader}`;
         }
         if (warehouseId) {
-            headers['X-Warehouseid'] = String(warehouseId);
+            headers['X-WarehouseId'] = String(warehouseId);
+        }
+        for (const name of ['X-Sig-TS', 'X-Sig-Nonce', 'X-Sig-Body', 'X-Sig']) {
+            if (signatureHeaders?.[name]) headers[name] = signatureHeaders[name];
         }
 
         fetch('https://nhanh-api.ghn.vn/api/lastmile/order/search/receiver-info', {
             method: 'POST',
             headers: headers,
-            body: JSON.stringify({ order_code: orderCode })
+            body: requestBody || JSON.stringify({ order_code: orderCode })
         })
         .then(async (res) => {
             const data = await res.json().catch(() => null);
@@ -145,6 +148,8 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
                 sendResponse({
                     status: 'error',
                     httpStatus: res.status,
+                    apiCode: data?.code,
+                    serverTime: data?.server_time,
                     error: (data && data.message) ? data.message : `HTTP ${res.status}`
                 });
             } else {
@@ -153,6 +158,42 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         })
         .catch(err => {
             console.error('GHN Helper Pro: Lỗi gọi API receiver-info từ background:', err);
+            sendResponse({ status: 'error', error: String(err) });
+        });
+        return true;
+    }
+
+    if (request.command === 'FETCH_ORDER_HISTORY') {
+        const { orderCode, authHeader, warehouseId, requestBody, signatureHeaders } = request;
+        const headers = {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json, text/plain, */*'
+        };
+        if (authHeader) {
+            headers['Authorization'] = authHeader.startsWith('Bearer ') ? authHeader : `Bearer ${authHeader}`;
+        }
+        if (warehouseId) {
+            headers['X-WarehouseId'] = String(warehouseId);
+        }
+        for (const name of ['X-Sig-TS', 'X-Sig-Nonce', 'X-Sig-Body', 'X-Sig']) {
+            if (signatureHeaders?.[name]) headers[name] = signatureHeaders[name];
+        }
+
+        fetch('https://nhanh-api.ghn.vn/api/lastmile/history/get-order-history', {
+            method: 'POST',
+            headers,
+            body: requestBody || JSON.stringify({ orderCode, paging: { offset: 0, limit: 1000 } })
+        })
+        .then(async (res) => {
+            const data = await res.json().catch(() => null);
+            if (!res.ok) {
+                sendResponse({ status: 'error', httpStatus: res.status, apiCode: data?.code, serverTime: data?.server_time, error: data?.message || `HTTP ${res.status}` });
+            } else {
+                sendResponse({ status: 'ok', data, httpStatus: res.status });
+            }
+        })
+        .catch(err => {
+            console.error('GHN Helper Pro: Lỗi gọi API order history từ background:', err);
             sendResponse({ status: 'error', error: String(err) });
         });
         return true;

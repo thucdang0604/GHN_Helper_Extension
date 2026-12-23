@@ -11,9 +11,20 @@ const BulkReceiverInfoFeature = {
 
     CONFIG: {
         apiUrl: 'https://nhanh-api.ghn.vn/api/lastmile/order/search/receiver-info',
-        defaultWebhookUrl: 'https://script.google.com/macros/s/AKfycbzAXE76U7bljevf-lHH8v8a4gwRdmSf7JlokKF-0T1bSfyWCTRHEZhEPNrsZfI8IMWL/exec',
+        defaultWebhookUrl: 'https://script.google.com/macros/s/AKfycbzQFE8HatzSTayh04fwoOuW27Kg_mSXac3DOirTZD11xOhMTtRQu2rs_cvDWQK2CXoN/exec',
+        legacyWebhookUrls: [
+            'https://script.google.com/macros/s/AKfycbzAXE76U7bljevf-lHH8v8a4gwRdmSf7JlokKF-0T1bSfyWCTRHEZhEPNrsZfI8IMWL/exec'
+        ],
         defaultDelay: 400, // ms giữa các request
         batchSyncSize: 25  // Tự động gửi lên Sheet mỗi 25 đơn (tối ưu mẻ lớn cực nhanh)
+    },
+
+    resolveWebhookUrl(url) {
+        const trimmed = (url || '').trim();
+        if (!trimmed || this.CONFIG.legacyWebhookUrls.includes(trimmed)) {
+            return this.CONFIG.defaultWebhookUrl;
+        }
+        return trimmed;
     },
 
     state: {
@@ -271,10 +282,13 @@ const BulkReceiverInfoFeature = {
         `;
 
         chrome.storage.local.get(['bulkReceiverWebhookUrl', 'bulkReceiverDelay', 'bulkReceiverWarehouseId', 'bulkReceiverAuthHeader'], (stored) => {
-            const webhookUrl = stored.bulkReceiverWebhookUrl || this.CONFIG.defaultWebhookUrl;
+            const webhookUrl = this.resolveWebhookUrl(stored.bulkReceiverWebhookUrl);
+            if (stored.bulkReceiverWebhookUrl && stored.bulkReceiverWebhookUrl !== webhookUrl) {
+                chrome.storage.local.set({ bulkReceiverWebhookUrl: webhookUrl });
+            }
             const delayMs = stored.bulkReceiverDelay || this.CONFIG.defaultDelay;
             const warehouseId = stored.bulkReceiverWarehouseId || this.capturedWarehouseId || '20747000';
-            const authHeader = stored.bulkReceiverAuthHeader || this.getAuthHeader() || '';
+            const authHeader = this.getAuthHeader() || stored.bulkReceiverAuthHeader || '';
 
             modal.innerHTML = `
                 <div style="background:#ffffff; border-radius:12px; width:960px; max-width:96vw; max-height:92vh; display:flex; flex-direction:column; box-shadow:0 15px 40px rgba(0,0,0,0.3); overflow:hidden;">
@@ -284,7 +298,7 @@ const BulkReceiverInfoFeature = {
                             <span style="font-size:22px;">📦</span>
                             <div>
                                 <h3 style="margin:0; font-size:16px; font-weight:700; color:#fff;">Tra Cứu Thông Tin Vận Đơn & Địa Chỉ Hàng Loạt</h3>
-                                <p style="margin:2px 0 0 0; font-size:12px; opacity:0.9;">Tra cứu Tên & Địa Chỉ (Qua Phiếu In - Không lỗi đơn ẩn SĐT) hoặc Tên & SĐT, đồng bộ Google Sheet</p>
+                                <p style="margin:2px 0 0 0; font-size:12px; opacity:0.9;">Hỗ trợ tra cứu Đầy Đủ (kết hợp SĐT + Địa Chỉ + Tên), từng chế độ riêng lẻ hoặc lịch sử đơn, đồng bộ Google Sheet</p>
                             </div>
                         </div>
                         <button id="ghn-receiver-modal-close" style="background:transparent; border:none; color:#fff; font-size:26px; cursor:pointer; line-height:1; opacity:0.85; transition:opacity 0.2s;">&times;</button>
@@ -325,15 +339,23 @@ const BulkReceiverInfoFeature = {
                         </div>
 
                         <!-- Mode Selector Banner -->
-                        <div style="display:flex; align-items:center; gap:20px; background:#f0f5ff; border:1px solid #d6e4ff; border-radius:8px; padding:10px 14px;">
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; background:#f0f5ff; border:1px solid #d6e4ff; border-radius:8px; padding:10px 14px;">
                             <span style="font-weight:700; font-size:13px; color:#1d39c4;">Chế độ tra cứu:</span>
                             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; font-weight:600; color:#1d39c4;">
-                                <input type="radio" name="ghn-receiver-mode" id="ghn-mode-print" value="PRINT_ADDRESS" checked style="accent-color:#F26522; cursor:pointer; width:16px; height:16px;">
-                                <span>🏠 <b>Địa Chỉ & Tên</b> (Qua Phiếu In - Khuyên dùng cho đơn sàn)</span>
+                                <input type="radio" name="ghn-receiver-mode" id="ghn-mode-full" value="FULL_INFO" checked style="accent-color:#F26522; cursor:pointer; width:16px; height:16px;">
+                                <span>✨ <b>Đầy Đủ</b> (SĐT + Địa Chỉ + Tên)</span>
+                            </label>
+                            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; font-weight:600; color:#555;">
+                                <input type="radio" name="ghn-receiver-mode" id="ghn-mode-print" value="PRINT_ADDRESS" style="accent-color:#F26522; cursor:pointer; width:16px; height:16px;">
+                                <span>🏠 <b>Địa Chỉ & Tên</b> (Phiếu In)</span>
                             </label>
                             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; font-weight:600; color:#555;">
                                 <input type="radio" name="ghn-receiver-mode" id="ghn-mode-receiver" value="RECEIVER_INFO" style="accent-color:#F26522; cursor:pointer; width:16px; height:16px;">
-                                <span>📱 <b>Số Điện Thoại & Tên</b> (Receiver Info)</span>
+                                <span>📱 <b>SĐT & Tên</b> (Receiver Info)</span>
+                            </label>
+                            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; font-weight:600; color:#555;">
+                                <input type="radio" name="ghn-receiver-mode" id="ghn-mode-history" value="ORDER_HISTORY" style="accent-color:#F26522; cursor:pointer; width:16px; height:16px;">
+                                <span>🕘 <b>Tìm dữ liệu lịch sử</b></span>
                             </label>
                         </div>
 
@@ -351,7 +373,7 @@ const BulkReceiverInfoFeature = {
                         </div>
 
                         <!-- Settings Accordion / Details -->
-                        <div style="background:#f8f9fa; border:1px solid #e9ecef; border-radius:8px; padding:10px 14px; font-size:13px;">
+                        <div id="ghn-receiver-sync-settings" style="background:#f8f9fa; border:1px solid #e9ecef; border-radius:8px; padding:10px 14px; font-size:13px;">
                             <div style="display:flex; flex-wrap:wrap; gap:16px; align-items:center;">
                                 <div style="display:flex; align-items:center; gap:6px;">
                                     <label style="font-weight:600; color:#555;">Giãn cách (ms):</label>
@@ -403,7 +425,7 @@ const BulkReceiverInfoFeature = {
 
                         <!-- Live Results Table -->
                         <div style="border:1px solid #e8e8e8; border-radius:8px; overflow:hidden; flex:1; display:flex; flex-direction:column; min-height:180px;">
-                            <div style="background:#fafafa; border-bottom:1px solid #e8e8e8; padding:8px 12px; font-weight:600; font-size:12px; color:#555; display:grid; grid-template-columns: 40px 120px 135px 105px 1fr 90px 100px; gap:6px;">
+                            <div id="ghn-receiver-table-header" style="background:#fafafa; border-bottom:1px solid #e8e8e8; padding:8px 12px; font-weight:600; font-size:12px; color:#555; display:grid; grid-template-columns: 40px 120px 135px 105px 1fr 90px 100px; gap:6px;">
                                 <span>STT</span>
                                 <span>Mã Đơn</span>
                                 <span>Tên Người Nhận</span>
@@ -450,7 +472,11 @@ const BulkReceiverInfoFeature = {
             refreshBtn.onclick = () => {
                 this.requestTokenFromPage();
                 const jwt = this.scanStorageForJwt();
-                if (jwt) this.capturedAuth = jwt;
+                if (jwt) {
+                    this.capturedAuth = jwt;
+                    const authInput = document.getElementById('ghn-receiver-auth-input');
+                    if (authInput) authInput.value = jwt;
+                }
                 this.updateAuthStatusUI();
                 this.showToast('🔄 Đã quét lại Token từ hệ thống!', 'info');
             };
@@ -481,6 +507,21 @@ const BulkReceiverInfoFeature = {
                 countLabel.textContent = `${codes.length} mã đơn hợp lệ`;
             });
         }
+
+        document.querySelectorAll('input[name="ghn-receiver-mode"]').forEach(input => {
+            input.addEventListener('change', () => {
+                const historyMode = input.value === 'ORDER_HISTORY' && input.checked;
+                const tableHeader = document.getElementById('ghn-receiver-table-header');
+                const syncSettings = document.getElementById('ghn-receiver-sync-settings');
+                if (tableHeader) {
+                    tableHeader.style.gridTemplateColumns = historyMode ? '40px 140px 1fr' : '40px 120px 135px 105px 1fr 90px 100px';
+                    tableHeader.innerHTML = historyMode
+                        ? '<span>STT</span><span>Mã đơn</span><span>Kích thước / trọng lượng</span>'
+                        : '<span>STT</span><span>Mã Đơn</span><span>Tên Người Nhận</span><span>Số ĐT</span><span>Địa Chỉ</span><span>Trạng Thái</span><span>Google Sheet</span>';
+                }
+                if (syncSettings) syncSettings.style.display = historyMode ? 'none' : 'block';
+            });
+        });
 
         // Bắt đầu
         const startBtn = document.getElementById('ghn-receiver-btn-start');
@@ -699,10 +740,20 @@ const BulkReceiverInfoFeature = {
             };
         }
 
+        const requestBody = JSON.stringify({ order_code: orderCode });
+        let signatureHeaders = null;
+        try {
+            signatureHeaders = await this.createRequestSignature('/api/lastmile/order/search/receiver-info', requestBody);
+        } catch (sigErr) {
+            console.warn('[BulkReceiver] Không tạo được chữ ký lm-reqsig cho receiver-info (vẫn thử gọi trực tiếp):', sigErr?.message || sigErr);
+        }
+
         return new Promise((resolve) => {
             chrome.runtime.sendMessage({
                 command: 'FETCH_RECEIVER_INFO',
                 orderCode: orderCode,
+                requestBody: requestBody,
+                signatureHeaders: signatureHeaders,
                 authHeader: authHeader,
                 warehouseId: warehouseId
             }, (res) => {
@@ -714,9 +765,16 @@ const BulkReceiverInfoFeature = {
                 }
 
                 if (!res || res.status !== 'ok') {
+                    const errMsg = res?.apiCode === 'reqsig_turnstile_required'
+                        ? 'GHN yêu cầu xác minh bảo mật (Turnstile) trên trang.'
+                        : String(res?.apiCode || '').startsWith('reqsig_')
+                            ? `GHN từ chối chữ ký bảo mật (${res.apiCode}). Hãy F5 trang GHN.`
+                            : [401, 403].includes(res?.httpStatus)
+                                ? 'Token hết hạn hoặc không hợp lệ (401/403). Bấm "Quét lại Token" hoặc F5.'
+                                : res?.error || 'Lỗi phản hồi API';
                     return resolve({
                         success: false,
-                        error: res?.error || 'Lỗi phản hồi API'
+                        error: errMsg
                     });
                 }
 
@@ -726,18 +784,22 @@ const BulkReceiverInfoFeature = {
                 }
 
                 // Cấu trúc chuẩn: { code: 200, message: "Thao tác thành công", data: { receiver_name, receiver_phone } }
-                if (data.code === 200 && data.data) {
+                const isOk = data.code === 200 || data.status === 'OK';
+                const payload = data.data;
+                if (isOk && payload && typeof payload === 'object') {
+                    const receiverName = String(payload.receiver_name || payload.receiverName || payload.to_name || '').trim();
+                    const receiverPhone = String(payload.receiver_phone || payload.receiverPhone || payload.to_phone || payload.phone || '').trim();
                     return resolve({
                         success: true,
-                        receiverName: (data.data.receiver_name || data.data.receiverName || '').trim(),
-                        receiverPhone: (data.data.receiver_phone || data.data.receiverPhone || '').trim(),
+                        receiverName,
+                        receiverPhone,
                         address: ''
                     });
                 }
 
                 return resolve({
                     success: false,
-                    error: data.message || `Mã code: ${data.code || 'không rõ'}`
+                    error: data.message || `Mã code: ${data.code || data.status || 'không rõ'}`
                 });
             });
         });
@@ -756,6 +818,197 @@ const BulkReceiverInfoFeature = {
             }
         }
         return res;
+    },
+
+    // Gộp dữ liệu từ 2 nguồn (Receiver Info + Phiếu In) để lấy đầy đủ Tên, SĐT rõ nét và Địa Chỉ
+    mergeOrderInfo(receiverRes, printRes) {
+        const hasReceiver = Boolean(receiverRes && receiverRes.success);
+        const hasPrint = Boolean(printRes && printRes.success);
+
+        if (!hasReceiver && !hasPrint) {
+            const rErr = receiverRes?.error || 'Không lấy được SĐT';
+            const pErr = printRes?.error || 'Không lấy được phiếu in';
+            return {
+                success: false,
+                error: rErr === pErr ? rErr : `SĐT: ${rErr} | Phiếu in: ${pErr}`
+            };
+        }
+
+        const isFullPhone = (val) => {
+            const s = String(val || '').trim();
+            return Boolean(s) && !s.includes('*') && /\d{8,}/.test(s.replace(/\D/g, ''));
+        };
+
+        const pickBestPhone = (primary, secondary) => {
+            const a = String(primary || '').trim();
+            const b = String(secondary || '').trim();
+            if (isFullPhone(a)) return a;
+            if (isFullPhone(b)) return b;
+            return a || b;
+        };
+
+        const pickBestName = (primary, secondary) => {
+            const a = String(primary || '').trim();
+            const b = String(secondary || '').trim();
+            if (a && !a.includes('*')) return a;
+            if (b && !b.includes('*')) return b;
+            return a || b;
+        };
+
+        let partialLabel = '';
+        let partialWarning = '';
+        if (!hasReceiver && hasPrint) {
+            partialLabel = 'Chỉ phiếu in';
+            partialWarning = `API SĐT (receiver-info) lỗi: ${receiverRes?.error || 'Không rõ'}`;
+        } else if (hasReceiver && !hasPrint) {
+            partialLabel = 'Chỉ SĐT';
+            partialWarning = `API Phiếu in lỗi: ${printRes?.error || 'Không rõ'}`;
+        }
+
+        return {
+            success: true,
+            receiverName: pickBestName(hasReceiver ? receiverRes.receiverName : '', hasPrint ? printRes.receiverName : ''),
+            receiverPhone: pickBestPhone(hasReceiver ? receiverRes.receiverPhone : '', hasPrint ? printRes.receiverPhone : ''),
+            address: (hasPrint ? printRes.address : '') || (hasReceiver ? receiverRes.address : '') || '',
+            extCode: (hasPrint ? printRes.extCode : '') || '',
+            routeCode: (hasPrint ? printRes.routeCode : '') || '',
+            partialLabel,
+            partialWarning
+        };
+    },
+
+    // Chế độ Đầy Đủ: Gọi song song cả Receiver Info (SĐT & Tên) và Phiếu In (Địa Chỉ, Tên, EXT) rồi gộp dữ liệu
+    async fetchFullInfo(orderCode) {
+        const [receiverRes, printRes] = await Promise.all([
+            this.fetchReceiverInfo(orderCode),
+            this.fetchPrintInfo(orderCode)
+        ]);
+        const merged = this.mergeOrderInfo(receiverRes, printRes);
+        if (merged.partialWarning) {
+            console.warn(`[BulkReceiver] [FULL_INFO] ${orderCode} — ${merged.partialWarning}`);
+        }
+        return merged;
+    },
+
+    async createRequestSignature(path, requestBody) {
+        const databases = await indexedDB.databases();
+        if (!databases.some(database => database.name === 'lm-reqsig')) {
+            throw new Error('Chưa tìm thấy khóa ký bảo mật GHN. Hãy tải lại trang GHN rồi thử lại.');
+        }
+
+        const db = await new Promise((resolve, reject) => {
+            const request = indexedDB.open('lm-reqsig', 1);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error || new Error('Không đọc được khóa ký GHN'));
+        });
+
+        let keyRecord;
+        try {
+            if (!db.objectStoreNames.contains('k')) throw new Error('Không tìm thấy kho khóa ký GHN');
+            keyRecord = await new Promise((resolve, reject) => {
+                const request = db.transaction('k', 'readonly').objectStore('k').get('kp');
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error || new Error('Không đọc được khóa ký GHN'));
+            });
+        } finally {
+            db.close();
+        }
+
+        if (!keyRecord?.privateKey) throw new Error('Chưa khởi tạo khóa ký bảo mật GHN. Hãy tải lại trang GHN rồi thử lại.');
+
+        const toBase64Url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+            .replace(/\+/g, '-')
+            .replace(/\//g, '_')
+            .replace(/=+$/, '');
+        const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+        const timestamp = String(Date.now());
+        const bodyHash = toBase64Url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(requestBody)));
+        const canonical = ['v1', timestamp, nonce, 'POST', path, bodyHash].join('\n');
+        const signature = await crypto.subtle.sign(
+            { name: 'ECDSA', hash: 'SHA-256' },
+            keyRecord.privateKey,
+            new TextEncoder().encode(canonical)
+        );
+
+        return {
+            'X-Sig-TS': timestamp,
+            'X-Sig-Nonce': nonce,
+            'X-Sig-Body': bodyHash,
+            'X-Sig': btoa(String.fromCharCode(...new Uint8Array(signature)))
+        };
+    },
+
+    async createOrderHistorySignature(requestBody) {
+        return this.createRequestSignature('/api/lastmile/history/get-order-history', requestBody);
+    },
+
+    async fetchOrderHistory(orderCode) {
+        const authHeader = this.getAuthHeader();
+        if (!authHeader) return { success: false, error: 'Chưa có Token xác thực' };
+
+        const requestBody = JSON.stringify({ orderCode, paging: { offset: 0, limit: 1000 } });
+        let signatureHeaders;
+        try {
+            signatureHeaders = await this.createOrderHistorySignature(requestBody);
+        } catch (error) {
+            return { success: false, error: error.message || 'Không tạo được chữ ký request GHN' };
+        }
+
+        return new Promise(resolve => {
+            chrome.runtime.sendMessage({
+                command: 'FETCH_ORDER_HISTORY',
+                orderCode,
+                requestBody,
+                signatureHeaders,
+                authHeader,
+                warehouseId: this.getWarehouseId()
+            }, res => {
+                if (chrome.runtime.lastError) return resolve({ success: false, error: chrome.runtime.lastError.message });
+                if (!res || res.status !== 'ok') {
+                    const error = res?.apiCode === 'reqsig_turnstile_required'
+                        ? 'GHN yêu cầu xác minh bảo mật trên trang. Hoàn tất xác minh rồi thử lại.'
+                        : String(res?.apiCode || '').startsWith('reqsig_')
+                            ? `GHN từ chối chữ ký bảo mật (${res.apiCode}). Hãy tải lại trang GHN rồi thử lại.`
+                            : [401, 403].includes(res?.httpStatus)
+                                ? 'Phiên GHN hết hạn hoặc không hợp lệ. Hãy quét lại Token hoặc đăng nhập lại GHN.'
+                                : res?.error || 'Lỗi phản hồi API';
+                    return resolve({ success: false, error });
+                }
+
+                if (res.data?.status !== 'OK') {
+                    return resolve({ success: false, error: res.data?.message || `API trả trạng thái ${res.data?.status || 'không xác định'}` });
+                }
+
+                const entries = Array.isArray(res.data?.data?.data) ? res.data.data.data : [];
+                const normalizeReason = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+                const dimensionEntry = entries.find(entry => {
+                    let data = entry?.data;
+                    if (typeof data === 'string') {
+                        try { data = JSON.parse(data); } catch (_) { return false; }
+                    }
+                    const isDimensionChange = data && typeof data === 'object'
+                        && String(data.orderCode || entry.orderCode || '').toUpperCase() === orderCode.toUpperCase()
+                        && normalizeReason(data.reason) === 'hang to bat thuong'
+                        && entry.historyType === 'UPDATE_DIMENSION';
+                    return Boolean(isDimensionChange);
+                });
+                let dimensionData = dimensionEntry?.data;
+                if (typeof dimensionData === 'string') {
+                    try { dimensionData = JSON.parse(dimensionData); } catch (_) { dimensionData = null; }
+                }
+
+                resolve({
+                    success: true,
+                    dimensionChanged: Boolean(dimensionEntry),
+                    dimensions: dimensionEntry ? {
+                        height: dimensionData?.height,
+                        length: dimensionData?.length,
+                        width: dimensionData?.width,
+                        weight: dimensionData?.weight
+                    } : null
+                });
+            });
+        });
     },
 
     // Gửi mẻ dữ liệu cập nhật sang Google Sheet (kèm Tên, SĐT, Địa Chỉ)
@@ -784,8 +1037,25 @@ const BulkReceiverInfoFeature = {
                 payload: payload
             }, (res) => {
                 if (res && res.status === 'ok') {
-                    console.log(`[BulkReceiver] ✅ Đã đồng bộ ${records.length} đơn sang Google Sheet:`, res.response);
-                    resolve({ success: true, response: res.response });
+                    let parsed = null;
+                    try {
+                        parsed = JSON.parse(res.response);
+                    } catch (_) {}
+
+                    if (parsed && parsed.status === 'error') {
+                        const errMsg = parsed.message || 'Apps Script báo lỗi';
+                        console.error(`[BulkReceiver] ❌ Apps Script báo lỗi:`, errMsg);
+                        return resolve({ success: false, error: errMsg, parsed });
+                    }
+
+                    if (parsed && parsed.updated === undefined && parsed.count !== undefined) {
+                        const errMsg = 'Webhook đang chạy Apps Script bản cũ (đã thêm dòng mới thay vì cập nhật dòng có sẵn).';
+                        console.error(`[BulkReceiver] ⚠️ ${errMsg}`, parsed);
+                        return resolve({ success: false, isLegacyAppend: true, error: errMsg, parsed });
+                    }
+
+                    console.log(`[BulkReceiver] ✅ Đã đồng bộ ${records.length} đơn sang Google Sheet:`, parsed || res.response);
+                    resolve({ success: true, response: res.response, parsed });
                 } else {
                     console.error(`[BulkReceiver] ❌ Lỗi gửi sang Google Sheet:`, res?.error);
                     resolve({ success: false, error: res?.error || 'Lỗi gửi Sheet' });
@@ -805,7 +1075,8 @@ const BulkReceiverInfoFeature = {
         const authInput = document.getElementById('ghn-receiver-auth-input');
         const warehouseInput = document.getElementById('ghn-receiver-warehouse-id');
         const modeInput = document.querySelector('input[name="ghn-receiver-mode"]:checked');
-        const selectedMode = modeInput ? modeInput.value : 'PRINT_ADDRESS';
+        const selectedMode = modeInput ? modeInput.value : 'FULL_INFO';
+        this.currentMode = selectedMode;
 
         const codes = this.parseInputCodes(inputArea?.value || '');
         if (codes.length === 0) {
@@ -829,8 +1100,11 @@ const BulkReceiverInfoFeature = {
         }
 
         const delayMs = parseInt(delayInput?.value || this.CONFIG.defaultDelay, 10) || this.CONFIG.defaultDelay;
-        const autoSync = autoSyncCheckbox ? autoSyncCheckbox.checked : true;
-        const webhookUrl = (webhookInput?.value || '').trim() || this.CONFIG.defaultWebhookUrl;
+        const autoSync = selectedMode !== 'ORDER_HISTORY' && (autoSyncCheckbox ? autoSyncCheckbox.checked : true);
+        const webhookUrl = this.resolveWebhookUrl(webhookInput?.value);
+        if (webhookInput && webhookInput.value.trim() !== webhookUrl) {
+            webhookInput.value = webhookUrl;
+        }
 
         // Lưu cấu hình vào chrome.storage
         chrome.storage.local.set({
@@ -872,7 +1146,13 @@ const BulkReceiverInfoFeature = {
         // Chuẩn bị bảng kết quả (có cột Địa Chỉ)
         const tableBody = document.getElementById('ghn-receiver-table-body');
         if (tableBody) {
-            tableBody.innerHTML = codes.map((code, idx) => `
+            tableBody.innerHTML = codes.map((code, idx) => selectedMode === 'ORDER_HISTORY' ? `
+                <div id="ghn-row-${code}" style="padding:8px 12px; border-bottom:1px solid #f0f0f0; display:grid; grid-template-columns: 40px 140px 1fr; gap:6px; align-items:center;">
+                    <span style="color:#888;">${idx + 1}</span>
+                    <span style="font-family:monospace; font-weight:600; color:#333;">${code}</span>
+                    <span class="col-dimension" style="color:#999; font-style:italic;">Chờ...</span>
+                </div>
+            ` : `
                 <div id="ghn-row-${code}" style="padding:8px 12px; border-bottom:1px solid #f0f0f0; display:grid; grid-template-columns: 40px 120px 135px 105px 1fr 90px 100px; gap:6px; align-items:center;">
                     <span style="color:#888;">${idx + 1}</span>
                     <span style="font-family:monospace; font-weight:600; color:#333;">${code}</span>
@@ -885,29 +1165,69 @@ const BulkReceiverInfoFeature = {
             `).join('');
         }
 
-        const modeText = selectedMode === 'PRINT_ADDRESS' ? 'Địa Chỉ & Tên (Phiếu In)' : 'SĐT & Tên (Receiver Info)';
+        const modeText = selectedMode === 'FULL_INFO'
+            ? 'Đầy Đủ (SĐT + Địa Chỉ + Tên)'
+            : selectedMode === 'PRINT_ADDRESS'
+                ? 'Địa Chỉ & Tên (Phiếu In)'
+                : selectedMode === 'ORDER_HISTORY'
+                    ? 'Dữ liệu lịch sử'
+                    : 'SĐT & Tên (Receiver Info)';
         this.showToast(`🚀 Bắt đầu tra cứu ${codes.length} mã đơn [Chế độ: ${modeText}]...`, 'info');
 
         let pendingSyncBatch = [];
-        let activeSyncPromises = []; // Theo dõi các lần gửi Sheet đang chạy nền
+        let syncChain = Promise.resolve(); // Chạy nền tuần tự từng batch để tránh xung đột ghi trên Google Sheet
+        let legacyAppendDetected = false;
 
-        // Helper: Gửi batch lên Sheet KHÔNG chặn vòng lặp chính (fire-and-forget)
-        const fireAndForgetSync = (batchToSync) => {
+        // Helper: Gửi batch lên Sheet KHÔNG chặn vòng lặp chính, nhưng tuần tự giữa các batch
+        const enqueueSheetSync = (batchToSync) => {
+            if (legacyAppendDetected) {
+                this.updateBatchSheetStatus(batchToSync, 'sync_error', 'Đã dừng đồng bộ do Webhook chạy Apps Script bản cũ');
+                return;
+            }
             this.updateBatchSheetStatus(batchToSync, 'syncing');
-            const syncPromise = this.syncBatchToGoogleSheet(batchToSync, webhookUrl)
-                .then(syncRes => {
+            syncChain = syncChain.then(async () => {
+                if (legacyAppendDetected) {
+                    this.updateBatchSheetStatus(batchToSync, 'sync_error', 'Đã dừng đồng bộ do Webhook chạy Apps Script bản cũ');
+                    return;
+                }
+                try {
+                    const syncRes = await this.syncBatchToGoogleSheet(batchToSync, webhookUrl);
                     if (syncRes && syncRes.success) {
-                        this.state.syncedCount += batchToSync.length;
-                        this.updateBatchSheetStatus(batchToSync, 'synced');
+                        const parsed = syncRes.parsed;
+                        const notFoundCodes = Array.isArray(parsed?.notFoundCodes) ? parsed.notFoundCodes : [];
+                        const notFoundSet = new Set(notFoundCodes.map(c => String(c).trim().toUpperCase()));
+                        const allMissing = parsed && parsed.updated === 0 && notFoundSet.size === 0;
+
+                        const updatedItems = [];
+                        const notFoundItems = [];
+                        batchToSync.forEach(item => {
+                            const codeKey = String(item.orderCode || '').trim().toUpperCase();
+                            if (allMissing || notFoundSet.has(codeKey)) {
+                                notFoundItems.push(item);
+                            } else {
+                                updatedItems.push(item);
+                            }
+                        });
+
+                        if (updatedItems.length > 0) {
+                            this.state.syncedCount += updatedItems.length;
+                            this.updateBatchSheetStatus(updatedItems, 'synced');
+                        }
+                        if (notFoundItems.length > 0) {
+                            this.updateBatchSheetStatus(notFoundItems, 'not_found', parsed?.message || 'Mã đơn chưa có trên Sheet');
+                        }
                     } else {
-                        this.updateBatchSheetStatus(batchToSync, 'sync_error');
+                        if (syncRes?.isLegacyAppend) {
+                            legacyAppendDetected = true;
+                            this.showToast('⚠️ Webhook đang chạy Apps Script bản cũ (tự thêm dòng mới)! Đã dừng gửi Sheet.', 'error');
+                        }
+                        this.updateBatchSheetStatus(batchToSync, 'sync_error', syncRes?.error || 'Lỗi gửi Sheet');
                     }
-                    this.updateProgressUI();
-                })
-                .catch(() => {
-                    this.updateBatchSheetStatus(batchToSync, 'sync_error');
-                });
-            activeSyncPromises.push(syncPromise);
+                } catch (err) {
+                    this.updateBatchSheetStatus(batchToSync, 'sync_error', String(err));
+                }
+                this.updateProgressUI();
+            });
         };
 
         // Vòng lặp xử lý từng mã đơn
@@ -924,9 +1244,13 @@ const BulkReceiverInfoFeature = {
             this.updateProgressUI();
 
             // Gọi API tùy theo chế độ đã chọn
-            const info = (selectedMode === 'PRINT_ADDRESS')
-                ? await this.fetchPrintInfo(code)
-                : await this.fetchReceiverInfo(code);
+            const info = selectedMode === 'ORDER_HISTORY'
+                ? await this.fetchOrderHistory(code)
+                : selectedMode === 'FULL_INFO'
+                    ? await this.fetchFullInfo(code)
+                    : selectedMode === 'PRINT_ADDRESS'
+                        ? await this.fetchPrintInfo(code)
+                        : await this.fetchReceiverInfo(code);
 
             const resultItem = {
                 orderCode: code,
@@ -936,6 +1260,8 @@ const BulkReceiverInfoFeature = {
                 extCode: info.extCode || '',
                 success: info.success,
                 error: info.error,
+                dimensionChanged: info.dimensionChanged,
+                dimensions: info.dimensions || null,
                 synced: false
             };
 
@@ -943,13 +1269,10 @@ const BulkReceiverInfoFeature = {
 
             if (info.success) {
                 this.state.successCount++;
-                this.updateRowUI(code, {
-                    name: info.receiverName,
-                    phone: info.receiverPhone,
-                    address: info.address,
-                    status: 'success'
-                });
-                pendingSyncBatch.push(resultItem);
+                this.updateRowUI(code, selectedMode === 'ORDER_HISTORY'
+                    ? { status: 'success', dimensionChanged: info.dimensionChanged, dimensions: info.dimensions }
+                    : { name: info.receiverName, phone: info.receiverPhone, address: info.address, status: 'success', partialLabel: info.partialLabel, partialWarning: info.partialWarning });
+                if (selectedMode !== 'ORDER_HISTORY') pendingSyncBatch.push(resultItem);
             } else {
                 this.state.failCount++;
                 this.updateRowUI(code, {
@@ -962,11 +1285,11 @@ const BulkReceiverInfoFeature = {
             }
 
             // Tự động đồng bộ theo từng mẻ (batch) nếu bật autoSync
-            // ⚡ FIRE-AND-FORGET: Gửi Sheet chạy nền, KHÔNG chặn vòng lặp tra cứu API
+            // ⚡ Gửi Sheet chạy nền tuần tự, KHÔNG chặn vòng lặp tra cứu API
             if (autoSync && pendingSyncBatch.length >= this.CONFIG.batchSyncSize) {
                 const batchToSync = [...pendingSyncBatch];
                 pendingSyncBatch = [];
-                fireAndForgetSync(batchToSync);
+                enqueueSheetSync(batchToSync);
             }
 
             this.updateProgressUI();
@@ -981,14 +1304,12 @@ const BulkReceiverInfoFeature = {
         if (autoSync && pendingSyncBatch.length > 0 && !this.shouldStop) {
             const batchToSync = [...pendingSyncBatch];
             pendingSyncBatch = [];
-            fireAndForgetSync(batchToSync);
+            enqueueSheetSync(batchToSync);
         }
 
         // Chờ tất cả các lần gửi Sheet đang chạy nền hoàn tất trước khi kết thúc
-        if (activeSyncPromises.length > 0) {
-            await Promise.allSettled(activeSyncPromises);
-            this.updateProgressUI();
-        }
+        await syncChain;
+        this.updateProgressUI();
 
         this.finishProcessing();
     },
@@ -997,6 +1318,32 @@ const BulkReceiverInfoFeature = {
     updateRowUI(code, data) {
         const row = document.getElementById(`ghn-row-${code}`);
         if (!row) return;
+
+        if (this.currentMode === 'ORDER_HISTORY') {
+            const dimensionEl = row.querySelector('.col-dimension');
+            if (!dimensionEl) return;
+            if (data.status === 'running') {
+                dimensionEl.textContent = 'Đang tra cứu...';
+                dimensionEl.style.color = '#1890ff';
+            } else if (data.status === 'success') {
+                if (data.dimensionChanged) {
+                    const dimensions = data.dimensions || {};
+                    dimensionEl.textContent = `Có — Cao: ${dimensions.height ?? '--'} cm | Dài: ${dimensions.length ?? '--'} cm | Rộng: ${dimensions.width ?? '--'} cm | Nặng: ${dimensions.weight ?? '--'} g`;
+                } else {
+                    dimensionEl.textContent = 'Không';
+                }
+                dimensionEl.style.color = data.dimensionChanged ? '#d4380d' : '#389e0d';
+                dimensionEl.style.fontStyle = 'normal';
+                dimensionEl.style.fontWeight = '700';
+            } else if (data.status === 'error') {
+                dimensionEl.textContent = `Lỗi: ${data.errorMsg || 'Không tra cứu được'}`;
+                dimensionEl.title = data.errorMsg || '';
+                dimensionEl.style.color = '#ff4d4f';
+                dimensionEl.style.fontStyle = 'normal';
+            }
+            row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            return;
+        }
 
         const nameEl = row.querySelector('.col-name');
         const phoneEl = row.querySelector('.col-phone');
@@ -1027,7 +1374,16 @@ const BulkReceiverInfoFeature = {
                 addressEl.style.fontWeight = '500';
             }
             if (statusEl) {
-                statusEl.innerHTML = `<span style="background:#f6ffed; color:#52c41a; border:1px solid #b7eb8f; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:600;">Thành công</span>`;
+                if (data.partialLabel) {
+                    const badge = document.createElement('span');
+                    badge.title = data.partialWarning || data.partialLabel;
+                    badge.textContent = data.partialLabel;
+                    badge.style.cssText = 'background:#fffbe6; color:#d48806; border:1px solid #ffe58f; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:600;';
+                    statusEl.replaceChildren(badge);
+                } else {
+                    const label = this.currentMode === 'ORDER_HISTORY' ? `${data.historyCount} kết quả` : 'Thành công';
+                    statusEl.innerHTML = `<span style="background:#f6ffed; color:#52c41a; border:1px solid #b7eb8f; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:600;">${label}</span>`;
+                }
             }
         } else if (data.status === 'error') {
             if (nameEl) {
@@ -1044,13 +1400,17 @@ const BulkReceiverInfoFeature = {
             }
             if (statusEl) {
                 const msg = data.errorMsg || 'Lỗi';
-                statusEl.innerHTML = `<span title="${msg}" style="background:#fff1f0; color:#ff4d4f; border:1px solid #ffa39e; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:600;">${msg.substring(0, 16)}</span>`;
+                const badge = document.createElement('span');
+                badge.title = msg;
+                badge.textContent = msg;
+                badge.style.cssText = 'display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:#fff1f0; color:#ff4d4f; border:1px solid #ffa39e; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:600;';
+                statusEl.replaceChildren(badge);
             }
         }
     },
 
     // Cập nhật trạng thái cột Google Sheet cho cả batch
-    updateBatchSheetStatus(batch, status) {
+    updateBatchSheetStatus(batch, status, tooltip = '') {
         batch.forEach(item => {
             const row = document.getElementById(`ghn-row-${item.orderCode}`);
             if (!row) return;
@@ -1061,9 +1421,21 @@ const BulkReceiverInfoFeature = {
                 sheetEl.innerHTML = `<span style="color:#1890ff; font-size:11px;">Đang gửi Sheet...</span>`;
             } else if (status === 'synced') {
                 item.synced = true;
-                sheetEl.innerHTML = `<span style="background:#e6fffb; color:#13c2c2; border:1px solid #87e8de; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:600;">✓ Đã lưu Sheet</span>`;
+                sheetEl.innerHTML = `<span style="background:#e6fffb; color:#13c2c2; border:1px solid #87e8de; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:600;">✓ Đã cập nhật</span>`;
+            } else if (status === 'not_found') {
+                item.synced = false;
+                const badge = document.createElement('span');
+                badge.title = tooltip || 'Mã đơn chưa có trên Sheet';
+                badge.textContent = '⚠ Không có đơn';
+                badge.style.cssText = 'background:#fffbe6; color:#d48806; border:1px solid #ffe58f; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:600;';
+                sheetEl.replaceChildren(badge);
             } else if (status === 'sync_error') {
-                sheetEl.innerHTML = `<span style="color:#ff4d4f; font-size:11px; font-weight:600;">✕ Lỗi Sheet</span>`;
+                item.synced = false;
+                const badge = document.createElement('span');
+                badge.title = tooltip || 'Lỗi đồng bộ Sheet';
+                badge.textContent = '✕ Lỗi Sheet';
+                badge.style.cssText = 'color:#ff4d4f; font-size:11px; font-weight:600;';
+                sheetEl.replaceChildren(badge);
             }
         });
     },
@@ -1081,6 +1453,13 @@ const BulkReceiverInfoFeature = {
         if (fillEl) fillEl.style.width = `${percent}%`;
         if (textEl) textEl.textContent = `Tiến độ: ${current} / ${total} đơn (${percent}%)`;
         if (statsEl) {
+            if (this.currentMode === 'ORDER_HISTORY') {
+                const changed = this.state.results.filter(r => r.success && r.dimensionChanged).length;
+                const unchanged = this.state.results.filter(r => r.success && !r.dimensionChanged).length;
+                const errors = this.state.results.filter(r => !r.success).length;
+                statsEl.textContent = `Có thay đổi: ${changed} | Không: ${unchanged} | Lỗi: ${errors}`;
+                return;
+            }
             statsEl.innerHTML = `
                 <span style="color:#52c41a;">✓ Thành công: ${this.state.successCount}</span> | 
                 <span style="color:#ff4d4f;">✕ Thất bại: ${this.state.failCount}</span> | 
@@ -1120,23 +1499,45 @@ const BulkReceiverInfoFeature = {
             stopBtn.innerHTML = `<span>⏹ Dừng Lại</span>`;
         }
 
-        const msg = `🎉 Đã hoàn tất tra cứu ${this.state.results.length} đơn! (Thành công: ${this.state.successCount}, Sheet: ${this.state.syncedCount})`;
+        const changed = this.state.results.filter(r => r.success && r.dimensionChanged).length;
+        const unchanged = this.state.results.filter(r => r.success && !r.dimensionChanged).length;
+        const errors = this.state.results.filter(r => !r.success).length;
+        const msg = this.currentMode === 'ORDER_HISTORY'
+            ? `🎉 Đã tra cứu ${this.state.results.length} đơn: Có ${changed}, Không ${unchanged}, Lỗi ${errors}.`
+            : `🎉 Đã hoàn tất tra cứu ${this.state.results.length} đơn! (Thành công: ${this.state.successCount}, Sheet: ${this.state.syncedCount})`;
         this.showToast(msg, 'success');
     },
 
-    // Sao chép kết quả (Mã đơn \t Tên \t SĐT \t Địa Chỉ \t Trạng Thái) vào Clipboard
+    // Sao chép kết quả (Mã đơn \t Tên \t SĐT \t Địa Chỉ) vào Clipboard
     copyResultsToClipboard() {
         if (this.state.results.length === 0) {
             this.showToast('Chưa có kết quả nào để sao chép!', 'warning');
             return;
         }
 
+        if (this.currentMode === 'ORDER_HISTORY') {
+            const lines = ['Mã vận đơn\tKích thước / trọng lượng'];
+            this.state.results.forEach(r => {
+                const dimensions = r.dimensions || {};
+                const conclusion = !r.success
+                    ? `Lỗi: ${r.error || 'Không tra cứu được'}`
+                    : r.dimensionChanged
+                        ? `Có — Cao: ${dimensions.height ?? '--'} cm; Dài: ${dimensions.length ?? '--'} cm; Rộng: ${dimensions.width ?? '--'} cm; Nặng: ${dimensions.weight ?? '--'} g`
+                        : 'Không';
+                lines.push(`${r.orderCode}\t${conclusion}`);
+            });
+            navigator.clipboard.writeText(lines.join('\n')).then(() => {
+                this.showToast('📋 Đã sao chép kết luận thay đổi kích thước!', 'success');
+            }).catch(() => this.showToast('Không thể tự động sao chép. Vui lòng xuất CSV.', 'error'));
+            return;
+        }
+
         const lines = [
-            'Mã Vận Đơn\tTên Người Nhận\tSố Điện Thoại\tĐịa Chỉ\tMã Đơn Sàn (EXT)\tTrạng Thái'
+            'Mã Vận Đơn\tTên Người Nhận\tSố Điện Thoại\tĐịa Chỉ'
         ];
 
         this.state.results.forEach(r => {
-            lines.push(`${r.orderCode}\t${r.receiverName}\t${r.receiverPhone}\t${r.address || ''}\t${r.extCode || ''}\t${r.success ? 'Thành công' : (r.error || 'Lỗi')}`);
+            lines.push(`${r.orderCode}\t${r.receiverName}\t${r.receiverPhone}\t${r.address || ''}`);
         });
 
         const textToCopy = lines.join('\n');
@@ -1151,6 +1552,30 @@ const BulkReceiverInfoFeature = {
     exportResultsToCSV() {
         if (this.state.results.length === 0) {
             this.showToast('Chưa có kết quả nào để xuất file!', 'warning');
+            return;
+        }
+
+        if (this.currentMode === 'ORDER_HISTORY') {
+            let csvContent = '\uFEFFMã Vận Đơn,Kích thước / trọng lượng\n';
+            this.state.results.forEach(r => {
+                const dimensions = r.dimensions || {};
+                const conclusion = !r.success
+                    ? `Lỗi: ${r.error || 'Không tra cứu được'}`
+                    : r.dimensionChanged
+                        ? `Có — Cao: ${dimensions.height ?? '--'} cm; Dài: ${dimensions.length ?? '--'} cm; Rộng: ${dimensions.width ?? '--'} cm; Nặng: ${dimensions.weight ?? '--'} g`
+                        : 'Không';
+                const cells = [r.orderCode, conclusion].map(value => `"${String(value).replace(/"/g, '""')}"`);
+                csvContent += `${cells.join(',')}\n`;
+            });
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `GHN_Order_History_${Date.now()}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            this.showToast('📥 Đã tải kết luận thay đổi kích thước dạng CSV!', 'success');
             return;
         }
 
@@ -1197,6 +1622,8 @@ const BulkReceiverInfoFeature = {
                 if (event.data.authHeader) {
                     this.capturedAuth = event.data.authHeader;
                     chrome.storage.local.set({ bulkReceiverAuthHeader: event.data.authHeader });
+                    const authInput = document.getElementById('ghn-receiver-auth-input');
+                    if (authInput) authInput.value = event.data.authHeader;
                 }
                 if (event.data.warehouseId) {
                     this.capturedWarehouseId = event.data.warehouseId;

@@ -55,7 +55,7 @@ Dưới đây là các tính năng chính đã được tích hợp (hoạt đ�
 - 🛑 **Tự động đóng bảng thông báo (Auto Close Modal):** Chỉ áp dụng trên trang Rã kiện (`/lastmile/unpack`), tự động phát hiện và click nút "Đóng" khi bảng popup thông báo (như "Đơn hàng đã được rã...") xuất hiện, đồng thời tự động focus lại ô quét mã để không gián đoạn quá trình thao tác.
 - ⚡ **Quét đơn tự động theo trạng thái (Auto Scan Status):** Áp dụng trên trang Kiểm ĐH về kho (`/lastmile/check-scan`), tự động quét và nhập hàng loạt các mã đơn theo nhóm trạng thái đã chọn (ĐH Đang Giao, ĐH Đang Trả, ĐH Chờ Trả,...). Có modal chọn trực quan, phím tắt `Alt + S`, nút nổi thao tác nhanh và thanh tiến trình quét thời gian thực kèm nút dừng lại bất cứ lúc nào.
 - 💰 **Lấy giá đơn hàng Trip-Detail (Trip Price Collector):** Tự động cào cột "Phải thu" và "GTB-thu" trên trang chi tiết chuyến đi (`/lastmile/trip-detail/`) và gửi cập nhật sang Google Sheet.
-- 📱 **Tra cứu Tên & SĐT Hàng Loạt (Bulk Receiver Info):** Tích hợp công cụ cho phép dán danh sách nhiều mã vận đơn cùng lúc, tự động gọi API `https://nhanh-api.ghn.vn/api/lastmile/order/search/receiver-info` để lấy Tên và SĐT người nhận, sau đó tự động điền vào đúng dòng tương ứng trên Google Sheet (hỗ trợ copy kết quả, xuất CSV, kiểm soát giãn cách request chống chặn IP).
+- 📱 **Tra cứu hàng loạt (Bulk Receiver Info):** Dán danh sách mã vận đơn để tra cứu chế độ **Đầy Đủ** (kết hợp SĐT rõ nét + Địa chỉ phiếu in + Tên), từng chế độ riêng lẻ hoặc lịch sử thay đổi kích thước (`UPDATE_DIMENSION` / `Hang to bat thuong`), tự động cập nhật đúng dòng trên Google Sheet, sao chép nhanh 4 cột hoặc xuất CSV.
 - 🔄 **Tự động kiểm tra cập nhật:** Nút bấm tích hợp ngay trong Popup, tự động so sánh phiên bản với GitHub Releases và cung cấp link tải bản mới nhất (.zip).
 - ⚙️ **Quản lý dạng Module:** Tất cả tính năng đều có thể bật/tắt (Toggle) độc lập theo ý muốn từ giao diện (Popup) của tiện ích.
 
@@ -75,4 +75,4 @@ Dưới đây là các tính năng chính đã được tích hợp (hoạt đ�
 - **XÓA**: Muốn gỡ: vào `chrome://extensions` hoặc `edge://extensions`, nhấn Remove trên thẻ tiện ích.
 
 ---
-*GHN Helper Pro · Phiên bản 1.2 · Kho mã nguồn: [thucdang0604/GHN_Helper_Extension](https://github.com/thucdang0604/GHN_Helper_Extension)*
+*GHN Helper Pro · Phiên bản 1.3 · Kho mã nguồn: [thucdang0604/GHN_Helper_Extension](https://github.com/thucdang0604/GHN_Helper_Extension)*
